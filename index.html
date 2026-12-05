@@ -51,18 +51,18 @@ body.rec #change{display:none}
 </header>
 
 <style>
-.mon{position:relative;background:#000;border-radius:20px;overflow:hidden;aspect-ratio:16/9;max-height:58vh;margin:0 auto;box-shadow:0 0 0 1px var(--line),0 20px 50px -20px rgba(0,0,0,.9);cursor:pointer;transition:box-shadow .3s}
+.mon{position:relative;background:#000;border-radius:20px;overflow:hidden;aspect-ratio:16/9;max-height:58vh;margin:0 auto;box-shadow:0 0 0 1px var(--line);cursor:pointer;transform:translateZ(0)}
 .mon video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
 .empty{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:6px;text-align:center;cursor:pointer;background:radial-gradient(120% 90% at 50% 0%,#202026,#0b0b0d 70%)}
 .empty .plus{width:58px;height:58px;border-radius:50%;background:rgba(255,255,255,.08);border:1px solid var(--line);display:grid;place-items:center;margin-bottom:6px}
 .empty .plus svg{width:24px;height:24px}
 .empty b{font-size:18px;font-weight:600}
 .empty span{font-size:14px;color:var(--dim)}
-.badge{position:absolute;top:12px;left:12px;display:none;align-items:center;gap:7px;background:rgba(0,0,0,.55);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);padding:6px 11px 6px 9px;border-radius:999px;font-size:13px;font-weight:600}
+.badge{position:absolute;top:12px;left:12px;display:none;align-items:center;gap:7px;background:rgba(0,0,0,.62);padding:6px 11px 6px 9px;border-radius:999px;font-size:13px;font-weight:600}
 .badge i{width:8px;height:8px;border-radius:50%;background:var(--red);animation:blink 1.2s infinite}
 @keyframes blink{50%{opacity:.25}}
 body.rec .badge{display:inline-flex}
-body.rec .mon{box-shadow:0 0 0 2px var(--red),0 20px 60px -18px rgba(255,59,48,.45)}
+body.rec .mon{box-shadow:0 0 0 2px var(--red)}
 .scrubrow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;margin-top:14px;font-size:13px;color:var(--dim)}
 .scrub{position:relative;height:28px;cursor:pointer;touch-action:none}
 .scrub::before{content:"";position:absolute;left:0;right:0;top:12px;height:4px;border-radius:4px;background:rgba(255,255,255,.12)}
@@ -107,7 +107,7 @@ body.rec .mon{box-shadow:0 0 0 2px var(--red),0 20px 60px -18px rgba(255,59,48,.
 .recinfo .time{font-size:28px;font-weight:600;letter-spacing:-.02em;line-height:1.1}
 body.rec .recinfo .time{color:var(--red)}
 .meter{display:flex;gap:3px;align-items:flex-end;height:26px}
-.meter span{width:5px;height:100%;border-radius:2px;background:rgba(255,255,255,.1);transition:background .06s}
+.meter span{width:5px;height:100%;border-radius:2px;background:rgba(255,255,255,.1)}
 .meter span.on{background:var(--green)}
 .meter span:nth-child(n+11).on{background:var(--amber)}
 .meter span:nth-child(n+14).on{background:var(--red)}
@@ -148,6 +148,10 @@ body.rec .recinfo .time{color:var(--red)}
 .chev{width:16px;height:16px;color:var(--faint);flex:none}
 </style>
 <section class="card list">
+  <label class="item" for="hp">
+    <div class="txt"><b>I’m using headphones</b><span>Cleanest voice. Turn off if the video plays from the speaker.</span></div>
+    <input type="checkbox" class="sw" id="hp" checked>
+  </label>
   <label class="item" for="mix">
     <div class="txt"><b>Include the video’s sound</b><span>Can be switched mid-recording</span></div>
     <input type="checkbox" class="sw" id="mix" checked>
@@ -192,10 +196,10 @@ details b{color:var(--ink);font-weight:600}
 <details>
   <summary>Tips</summary>
   <ul>
-    <li><b>Wear headphones</b> so the microphone doesn’t pick up the video’s sound from the speaker.</li>
+    <li><b>Wired headphones or the iPhone speaker give the steadiest sound.</b> AirPods and other Bluetooth headsets switch to low call-quality sound when their microphone is used.</li><li>Before you record, the video’s sound is prepared in the background. That takes a few seconds for a long video.</li>
     <li><b>Only the picture and sound are recorded.</b> The buttons, this page and the iPhone’s own controls never appear in the file. While paused, the file holds the still frame while your voice continues.</li>
     <li>Tap the video to play or pause. Drag the bar or skip 5 seconds to jump; the jump is recorded.</li>
-    <li>Keep the screen on and stay on this page while recording.</li>
+    <li>Keep the screen on and stay on this page while recording. Locking the phone or switching apps stops the recording.</li>
     <li>Add the page to your Home Screen (Share → Add to Home Screen) to open it like an app.</li>
   </ul>
 </details>
@@ -217,8 +221,22 @@ details b{color:var(--ink);font-weight:600}
 <script>
 {
 const $=id=>document.getElementById(id);
-const v=$('v'),cv=$('cv'),cnv=$('cnv'),file=$('file'),st=$('status'),mix=$('mix'),sc=$('scrub');
-let url=null,rec=null,chunks=[],ctx=null,mic=null,micNode=null,analyser=null,buf=null,dest=null,vidNode=null,recGain=null,vs=null,raf=0,t0=0,tick=0,mime='',outBlob=null,outUrl=null,lockObj=null,drag=false;
+const v=$('v'),cv=$('cv'),cnv=$('cnv'),file=$('file'),st=$('status'),mix=$('mix'),hp=$('hp'),sc=$('scrub');
+const AC=window.AudioContext||window.webkitAudioContext;
+const FPS=30,FRAME_MS=1000/FPS,IDLE_MS=200;
+const AV_DELAY=+((location.search.match(/avd=([\d.]+)/)||[])[1]||0.07);
+const MAX_DECODE_BYTES=300*1024*1024,MAX_DECODE_SECS=10*60;
+const forceElement=/[?&]mode=element\b/.test(location.search);
+
+/* state */
+let url=null,curFile=null,decodeTok=0,decodeP=null,abuf=null,decodeFailed=false;
+let ctx=null,ctxMode='',vidBus=null,recGain=null,recIn=null,dest=null,elNode=null;
+let mic=null,micNode=null,analyser=null,abytes=null;
+let asrc=null,aOff=0,aT0=0,aStartedAt=0;
+let rec=null,recording=false,chunks=[],mime='',vs=null,g=null,cw=0,ch=0,lastDraw=0,lastDrift=0;
+let t0=0,outBlob=null,outUrl=null,lockObj=null,drag=false,lastUI={},lastLit=-1;
+const log=window.__log=[];
+const L=(e)=>log.push([e,recording?Math.round(performance.now()-t0):-1]);
 
 const PLAY='<path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/>';
 const PAUSE='<rect x="6" y="4.5" width="4.2" height="15" rx="1.3"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1.3"/>';
@@ -228,29 +246,53 @@ const segs=[...meter.children];
 const say=(t,bad)=>{st.textContent=t;st.classList.toggle('bad',!!bad)};
 const fmt=s=>{s=Math.max(0,Math.floor(s||0));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
 const stamp=()=>{const d=new Date(),p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'_'+p(d.getHours())+p(d.getMinutes())};
+const setText=(id,t)=>{if(lastUI[id]!==t){lastUI[id]=t;$(id).textContent=t}};
+const useBuffer=()=>!!abuf&&!forceElement;
 
+/* ---------- loading a video ---------- */
 file.addEventListener('change',()=>{
   const f=file.files[0];if(!f)return;
+  file.value='';
+  if(recording)return;
   if(url)URL.revokeObjectURL(url);
-  url=URL.createObjectURL(f);
-  v.src=url;cv.src=url;v.load();
+  url=URL.createObjectURL(f);curFile=f;
+  abuf=null;decodeFailed=false;decodeP=null;decodeTok++;
+  v.muted=false;v.src=url;cv.src=url;v.load();
   $('empty').hidden=true;$('change').hidden=false;sc.classList.remove('off');
   ['back','pp','fwd','go','cleanBtn'].forEach(id=>$(id).disabled=false);
+  document.body.dataset.audio='pending';
   say('Press Start recording, then play and pause as you talk.');
-  file.value='';
 });
 v.addEventListener('loadedmetadata',()=>{
   if(v.videoWidth&&v.videoHeight)$('mon').style.aspectRatio=v.videoWidth+'/'+v.videoHeight;
+  if(!decodeP&&curFile)decodeP=prepareAudio(curFile,decodeTok);
 });
+v.addEventListener('error',()=>{if(v.src)say('This video can’t be played here. Try another one, or export it from Photos as “Most Compatible”.',1)});
 
+/* Decode the video's own sound once, so playback during recording comes from memory
+   instead of Safari's media-element audio bridge, which stutters while the microphone is on. */
+function prepareAudio(f,tok){
+  if(forceElement||f.size>MAX_DECODE_BYTES||(v.duration&&v.duration>MAX_DECODE_SECS)){decodeFailed=true;document.body.dataset.audio='element';return Promise.resolve()}
+  return f.arrayBuffer().then(ab=>{
+    if(tok!==decodeTok)return;
+    const OAC=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+    const oc=new OAC(2,1,48000);
+    return new Promise((res,rej)=>{const p=oc.decodeAudioData(ab,res,rej);if(p&&p.then)p.then(res,rej)});
+  }).then(buf=>{
+    if(tok!==decodeTok||!buf)return;
+    abuf=buf;document.body.dataset.audio='buffer';
+  }).catch(()=>{if(tok===decodeTok){decodeFailed=true;document.body.dataset.audio='element'}});
+}
+
+/* ---------- transport ---------- */
+function resumeCtx(){if(ctx&&ctx.state!=='running'&&ctx.state!=='closed')ctx.resume().catch(()=>{})}
 function toggle(){
   if(!v.src)return;
-  if(ctx&&ctx.state!=='running')ctx.resume();
+  resumeCtx();
   if(v.paused){if(v.ended)v.currentTime=0;v.play().catch(()=>{})}else v.pause();
 }
 function syncPP(){$('ppi').innerHTML=v.paused?PLAY:PAUSE;$('pp').setAttribute('aria-label',v.paused?'Play':'Pause')}
-v.addEventListener('play',syncPP);v.addEventListener('pause',syncPP);v.addEventListener('ended',syncPP);
-const skip=d=>{if(!v.src)return;v.currentTime=Math.max(0,Math.min(v.duration||0,v.currentTime+d))};
+const skip=d=>{if(!v.src)return;const t=Math.max(0,Math.min((v.duration||0)-0.05,v.currentTime+d));v.currentTime=t};
 $('pp').addEventListener('click',toggle);
 $('back').addEventListener('click',()=>skip(-5));
 $('fwd').addEventListener('click',()=>skip(5));
@@ -260,92 +302,191 @@ document.addEventListener('keydown',e=>{
   if(e.code==='Space'&&e.target===document.body){e.preventDefault();toggle()}
   if(e.target===sc&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){e.preventDefault();skip(e.key==='ArrowLeft'?-5:5)}
 });
-mix.addEventListener('change',()=>{if(recGain)recGain.gain.value=mix.checked?1:0});
+mix.addEventListener('change',()=>{if(recGain)recGain.gain.setTargetAtTime(mix.checked?1:0,ctx.currentTime,0.02)});
 
-const seek=e=>{const r=sc.getBoundingClientRect();const p=Math.min(1,Math.max(0,(e.clientX-r.left)/r.width));if(v.duration)v.currentTime=p*v.duration};
-sc.addEventListener('pointerdown',e=>{if(!v.src)return;drag=true;try{sc.setPointerCapture(e.pointerId)}catch(x){}seek(e)});
-sc.addEventListener('pointermove',e=>{if(drag)seek(e)});
+let seekPending=null,seekBusy=false;
+function seekTo(t){seekPending=t;if(!seekBusy)flushSeek()}
+function flushSeek(){if(seekPending==null){seekBusy=false;return}seekBusy=true;v.currentTime=seekPending;seekPending=null}
+v.addEventListener('seeked',()=>{if(seekPending!=null)flushSeek();else seekBusy=false});
+const seekFromEvent=e=>{const r=sc.getBoundingClientRect();const p=Math.min(1,Math.max(0,(e.clientX-r.left)/r.width));if(v.duration)seekTo(Math.min(v.duration-0.05,p*v.duration))};
+sc.addEventListener('pointerdown',e=>{if(!v.src)return;drag=true;try{sc.setPointerCapture(e.pointerId)}catch(x){}seekFromEvent(e)});
+sc.addEventListener('pointermove',e=>{if(drag)seekFromEvent(e)});
 sc.addEventListener('pointerup',()=>{drag=false});
 sc.addEventListener('pointercancel',()=>{drag=false});
 
-const ui=()=>{
-  const d=v.duration||0,c=v.currentTime||0;
-  $('cur').textContent=fmt(c);$('dur').textContent=fmt(d);
-  $('bar').style.width=(d?Math.min(100,c/d*100):0)+'%';
-  if(analyser){
-    analyser.getByteTimeDomainData(buf);
-    let s=0;for(let i=0;i<buf.length;i++){const y=(buf[i]-128)/128;s+=y*y}
-    const n=Math.round(Math.min(1,Math.sqrt(s/buf.length)*5)*segs.length);
-    segs.forEach((el,i)=>el.classList.toggle('on',i<n));
-  }
-  requestAnimationFrame(ui);
-};
-ui();
+/* ---------- the video's sound during recording (buffer mode) ---------- */
+function audioStop(){
+  if(!asrc)return;
+  const s=asrc;asrc=null;
+  try{s.stop()}catch(e){}
+  try{s.disconnect()}catch(e){}
+}
+function audioStart(){
+  audioStop();
+  if(!recording||!useBuffer()||!ctx||v.paused||v.seeking)return;
+  const off=v.currentTime;
+  if(off>=abuf.duration)return;
+  resumeCtx();
+  const s=ctx.createBufferSource();
+  s.buffer=abuf;s.connect(vidBus);
+  aT0=ctx.currentTime+0.01;aOff=off;
+  s.start(aT0,off);
+  asrc=s;aStartedAt=performance.now();L('astart');
+}
+v.addEventListener('playing',()=>{L('playing');if(asrc&&performance.now()-aStartedAt<300&&Math.abs(aOff-v.currentTime)<0.3)return;audioStart()});
+v.addEventListener('play',()=>{L('play');syncPP()});
+v.addEventListener('pause',()=>{L('pause');syncPP();audioStop();drawNow()});
+v.addEventListener('ended',()=>{syncPP();audioStop()});
+v.addEventListener('waiting',()=>{L('waiting');audioStop()});
+v.addEventListener('seeking',()=>{L('seeking');audioStop()});
+v.addEventListener('seeked',()=>{L('seeked');drawNow();if(!v.paused)audioStart()});
 
-async function start(){
-  if(!v.src)return;
-  if(!window.MediaRecorder||!HTMLCanvasElement.prototype.captureStream){say('This browser can’t record video. Update iOS, or use the Clean player with screen recording.',1);return}
-  let p;
-  try{p=navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}})}catch(e){p=Promise.reject(e)}
-  try{ctx=ctx||new(window.AudioContext||window.webkitAudioContext)();ctx.resume()}catch(e){}
-  try{mic=await p}catch(e){
-    say('No microphone access. Allow the microphone for this site in Safari, or use the Clean player with screen recording.',1);return;
-  }
-  try{
-    if(!dest)dest=ctx.createMediaStreamDestination();
-    if(!vidNode){
-      vidNode=ctx.createMediaElementSource(v);
-      recGain=ctx.createGain();
-      vidNode.connect(ctx.destination);
-      vidNode.connect(recGain);recGain.connect(dest);
-    }
-    recGain.gain.value=mix.checked?1:0;
-    micNode=ctx.createMediaStreamSource(mic);micNode.connect(dest);
-    analyser=ctx.createAnalyser();analyser.fftSize=512;buf=new Uint8Array(analyser.fftSize);micNode.connect(analyser);
-  }catch(e){say('Couldn’t set up the sound: '+e.message,1);mic.getTracks().forEach(t=>t.stop());mic=null;return}
-
-  let w=v.videoWidth||1280,h=v.videoHeight||720;
-  const k=Math.min(1,1280/Math.max(w,h));
-  w=Math.round(w*k/2)*2;h=Math.round(h*k/2)*2;
-  cnv.width=w;cnv.height=h;
-  const g=cnv.getContext('2d');
-  const draw=()=>{g.fillStyle='#000';g.fillRect(0,0,w,h);try{g.drawImage(v,0,0,w,h)}catch(e){}raf=requestAnimationFrame(draw)};
-  draw();
-  vs=cnv.captureStream(30);
-  const stream=new MediaStream([...vs.getVideoTracks(),...dest.stream.getAudioTracks()]);
-  mime=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm'].find(m=>MediaRecorder.isTypeSupported(m))||'';
-  try{rec=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:5e6}:{})}
-  catch(e){rec=new MediaRecorder(stream)}
-  chunks=[];
-  rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
-  rec.onstop=finish;
-  rec.start(1000);
-  t0=Date.now();
-  const clock=()=>{const t=fmt((Date.now()-t0)/1000);$('clock').textContent=t;$('clock2').textContent=t};
-  clock();tick=setInterval(clock,250);
-  document.body.classList.add('rec');
-  $('reclbl').textContent='Recording';$('mlbl').textContent='Microphone';
-  $('go').hidden=true;$('stop').hidden=false;$('cleanBtn').disabled=true;
-  say('Play, pause and skip as you like. Only the video and the sound go into the file.');
-  try{lockObj=await navigator.wakeLock.request('screen')}catch(e){}
+/* ---------- audio engine ---------- */
+function buildGraph(){
+  const lh=(location.search.match(/lat=(\w+)/)||[])[1]||'balanced';
+  ctx=new AC({latencyHint:lh});
+  dest=ctx.createMediaStreamDestination();
+  /* The picture reaches the recorder a little later than the sound, so the
+     recorded sound is held back by a fixed amount to keep lips and sound in sync. */
+  recIn=ctx.createGain();
+  const dl=ctx.createDelay(0.5);dl.delayTime.value=AV_DELAY+(useBuffer()?0.03:0);
+  recIn.connect(dl);dl.connect(dest);
+  vidBus=ctx.createGain();
+  recGain=ctx.createGain();
+  vidBus.connect(ctx.destination);
+  vidBus.connect(recGain);recGain.connect(recIn);
+  elNode=null;
+}
+async function closeCtx(){
+  if(!ctx)return;
+  const c=ctx;ctx=null;dest=vidBus=recGain=recIn=null;
+  try{await c.close()}catch(e){}
 }
 
-function stop(){if(!rec||rec.state==='inactive')return;v.pause();rec.stop()}
+/* ---------- frame drawing ---------- */
+function drawNow(at){
+  if(!recording||!g)return;
+  try{g.drawImage(v,0,0,cw,ch)}catch(e){}
+  lastDraw=at||performance.now();
+}
+
+/* one loop for drawing, drift correction and the on-screen numbers */
+function loop(now){
+  if(recording){
+    const due=(!v.paused&&!v.seeking)?FRAME_MS-6:IDLE_MS;
+    if(now-lastDraw>=due)drawNow(now);
+    if(asrc&&!v.paused&&!v.seeking&&now-lastDrift>500){
+      lastDrift=now;
+      const pos=aOff+(ctx.currentTime-aT0);
+      if(Math.abs(pos-v.currentTime)>0.2){L('resync');audioStart()}
+    }
+    if(ctx&&ctx.state!=='running')resumeCtx();
+  }
+  const d=v.duration||0,c=v.currentTime||0;
+  setText('cur',fmt(c));setText('dur',fmt(d));
+  const pct=(d?Math.min(100,c/d*100):0).toFixed(2)+'%';
+  if(lastUI.bar!==pct){lastUI.bar=pct;$('bar').style.width=pct}
+  if(recording){
+    const t=fmt((performance.now()-t0)/1000);setText('clock',t);setText('clock2',t);
+  }
+  if(analyser){
+    analyser.getByteTimeDomainData(abytes);
+    let s=0;for(let i=0;i<abytes.length;i+=2){const y=(abytes[i]-128)/128;s+=y*y}
+    const n=Math.round(Math.min(1,Math.sqrt(s/(abytes.length/2))*5)*segs.length);
+    if(n!==lastLit){lastLit=n;segs.forEach((el,i)=>el.classList.toggle('on',i<n))}
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+/* ---------- recording ---------- */
+async function start(){
+  if(!v.src||recording||$('go').dataset.busy)return;
+  if(!window.MediaRecorder||!HTMLCanvasElement.prototype.captureStream||!AC){say('This browser can’t record video. Update iOS, or use the Clean player with screen recording.',1);return}
+  $('go').dataset.busy='1';
+  const clean=hp.checked;
+  let p;
+  try{p=navigator.mediaDevices.getUserMedia({audio:{echoCancellation:!clean,noiseSuppression:!clean,autoGainControl:!clean,channelCount:1}})}catch(e){p=Promise.reject(e)}
+  try{
+    say('Getting ready…');
+    try{mic=await p}catch(e){say('No microphone access. Allow the microphone for this site in Safari settings, or use the Clean player with screen recording.',1);return}
+    if(!decodeP&&curFile)decodeP=prepareAudio(curFile,decodeTok);
+    if(decodeP&&document.body.dataset.audio==='pending'){say('Preparing the video’s sound…');await decodeP}
+
+    /* The audio engine is made after the microphone is on, so it runs at the
+       sample rate iOS picked for recording (avoids crackles and dropouts). */
+    if(useBuffer()){await closeCtx();buildGraph();ctxMode='buffer'}
+    else if(!ctx||ctxMode!=='element'){await closeCtx();buildGraph();ctxMode='element'}
+    try{await ctx.resume()}catch(e){}
+    if(ctxMode==='element'&&!elNode){elNode=ctx.createMediaElementSource(v);elNode.connect(vidBus)}
+    recGain.gain.value=mix.checked?1:0;
+    micNode=ctx.createMediaStreamSource(mic);micNode.connect(recIn);
+    analyser=ctx.createAnalyser();analyser.fftSize=1024;abytes=new Uint8Array(analyser.fftSize);micNode.connect(analyser);
+
+    let w=v.videoWidth||1280,h=v.videoHeight||720;
+    const k=Math.min(1,1280/Math.max(w,h));
+    cw=Math.round(w*k/2)*2;ch=Math.round(h*k/2)*2;
+    cnv.width=cw;cnv.height=ch;
+    g=cnv.getContext('2d',{alpha:false});
+    g.fillStyle='#000';g.fillRect(0,0,cw,ch);
+    vs=cnv.captureStream(FPS);
+    const stream=new MediaStream([...vs.getVideoTracks(),...dest.stream.getAudioTracks()]);
+    mime=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'].find(m=>MediaRecorder.isTypeSupported(m))||'';
+    const opts={videoBitsPerSecond:6e6,audioBitsPerSecond:160000};if(mime)opts.mimeType=mime;
+    try{rec=new MediaRecorder(stream,opts)}catch(e){rec=new MediaRecorder(stream)}
+    chunks=[];
+    rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+    rec.onstop=finish;
+    rec.onerror=e=>{say('Recording error: '+((e.error&&e.error.message)||'unknown'),1)};
+
+    recording=true;t0=performance.now();lastDraw=0;log.length=0;
+    if(ctxMode==='buffer')v.muted=true;
+    drawNow();
+    rec.start();
+    L('recstart');
+    if(!v.paused)audioStart();
+
+    document.body.classList.add('rec');
+    $('reclbl').textContent='Recording';$('mlbl').textContent='Microphone';
+    $('go').hidden=true;$('stop').hidden=false;$('cleanBtn').disabled=true;
+    say('Play, pause and skip as you like. Only the video and the sound go into the file.');
+    try{lockObj=await navigator.wakeLock.request('screen')}catch(e){}
+  }catch(e){
+    say('Couldn’t start recording: '+e.message,1);
+    cleanupMic();
+  }finally{delete $('go').dataset.busy}
+}
+
+function cleanupMic(){
+  if(analyser){try{analyser.disconnect()}catch(e){}analyser=null}
+  if(micNode){try{micNode.disconnect()}catch(e){}micNode=null}
+  if(mic){mic.getTracks().forEach(t=>t.stop());mic=null}
+  lastLit=-1;segs.forEach(el=>el.classList.remove('on'));
+}
+
+function stop(){
+  if(!rec||rec.state==='inactive')return;
+  v.pause();audioStop();drawNow();
+  L('recstop');
+  setTimeout(()=>{try{rec.stop()}catch(e){finish()}},120);
+}
 
 function finish(){
-  cancelAnimationFrame(raf);clearInterval(tick);
-  if(vs)vs.getTracks().forEach(t=>t.stop());
-  if(analyser){analyser.disconnect();analyser=null}
-  if(micNode){micNode.disconnect();micNode=null}
-  if(mic){mic.getTracks().forEach(t=>t.stop());mic=null}
-  segs.forEach(el=>el.classList.remove('on'));
+  if(!recording)return;
+  recording=false;
+  audioStop();
+  if(vs)vs.getTracks().forEach(t=>t.stop());vs=null;g=null;
+  cleanupMic();
+  if(ctxMode==='buffer')closeCtx();
+  v.muted=false;
   try{lockObj&&lockObj.release()}catch(e){}lockObj=null;
-  const len=fmt((Date.now()-t0)/1000);
+  const len=fmt((performance.now()-t0)/1000);
   document.body.classList.remove('rec');
   $('reclbl').textContent='Last take';$('mlbl').textContent='Microphone off';
   $('go').hidden=false;$('stop').hidden=true;$('cleanBtn').disabled=false;
   const type=((rec&&rec.mimeType)||mime||'video/mp4').split(';')[0];
-  outBlob=new Blob(chunks,{type});
+  outBlob=new Blob(chunks,{type});chunks=[];
+  window.__out=outBlob;
   if(outUrl)URL.revokeObjectURL(outUrl);
   outUrl=URL.createObjectURL(outBlob);
   $('out').src=outUrl;
@@ -355,6 +496,10 @@ function finish(){
   say('Recording finished.');
   rec=null;
 }
+
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden&&recording){v.pause();stop();say('The recording stopped because the app was left. Your take so far is below.',1)}
+});
 
 async function save(){
   if(!outBlob)return;
@@ -370,9 +515,9 @@ async function save(){
 $('go').addEventListener('click',start);
 $('stop').addEventListener('click',stop);
 $('save').addEventListener('click',save);
-$('again').addEventListener('click',()=>{v.currentTime=0;$('reclbl').textContent='Ready';$('clock').textContent='0:00';window.scrollTo({top:0,behavior:'smooth'});say('Ready for another take.')});
+$('again').addEventListener('click',()=>{v.currentTime=0;$('reclbl').textContent='Ready';lastUI.clock=null;$('clock').textContent='0:00';window.scrollTo({top:0,behavior:'smooth'});say('Ready for another take.')});
 
-/* Clean player: full screen, no controls, for iPhone screen recording */
+/* ---------- Clean player: full screen, no controls, for iPhone screen recording ---------- */
 const cl=$('clean');let hold=0,held=false;
 function openClean(){
   if(!v.src)return;
