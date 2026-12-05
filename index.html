@@ -155,8 +155,12 @@ body.rec .recinfo .time{color:var(--red)}
     <div class="txt"><b>I’m using headphones</b><span>Cleanest voice. Turn off if the video plays from the speaker.</span></div>
     <input type="checkbox" class="sw" id="hp" checked>
   </label>
+  <label class="item" for="hear">
+    <div class="txt"><b>Play the video’s sound</b><span>What you hear. Doesn’t change the recording.</span></div>
+    <input type="checkbox" class="sw" id="hear" checked>
+  </label>
   <label class="item" for="mix">
-    <div class="txt"><b>Include the video’s sound</b><span>Off mutes it in your ears and in the recording</span></div>
+    <div class="txt"><b>Put the video’s sound in the recording</b><span>Can be switched mid-recording</span></div>
     <input type="checkbox" class="sw" id="mix" checked>
   </label>
   <div class="item">
@@ -223,7 +227,7 @@ details b{color:var(--ink);font-weight:600}
 <script>
 {
 const $=id=>document.getElementById(id);
-const v=$('v'),cv=$('cv'),cnv=$('cnv'),file=$('file'),st=$('status'),mix=$('mix'),hp=$('hp'),sc=$('scrub');
+const v=$('v'),cv=$('cv'),cnv=$('cnv'),file=$('file'),st=$('status'),mix=$('mix'),hear=$('hear'),hp=$('hp'),sc=$('scrub');
 const AC=window.AudioContext||window.webkitAudioContext;
 const FPS=30,FRAME_MS=1000/FPS,IDLE_MS=200;
 /* Resuming after a pause: the video is quietly started this much earlier, behind the
@@ -235,10 +239,10 @@ const forceElement=/[?&]mode=element\b/.test(location.search);
 
 /* state */
 let url=null,curFile=null,decodeTok=0,decodeP=null,abuf=null;
-let ctx=null,ctxMode='',vidBus=null,recIn=null,dest=null,elNode=null,elGate=null;
+let ctx=null,ctxMode='',vidBus=null,monGain=null,recGain=null,recIn=null,dest=null,elNode=null,elGate=null;
 let mic=null,micNode=null,analyser=null,abytes=null;
 let asrc=null,aOff=0,aT0=0;
-let rec=null,recording=false,chunks=[],mime='',vs=null,g=null,cw=0,ch=0,lastDraw=0,lastDrift=0;
+let rec=null,recording=false,finishing=false,stopWatch=0,chunks=[],mime='',vs=null,g=null,cw=0,ch=0,lastDraw=0,lastDrift=0;
 let snap=null,sg=null,phase='live',liveAt=0,showT=null;
 let t0=0,outBlob=null,outUrl=null,lockObj=null,drag=false,lastUI={},lastLit=-1;
 const log=window.__log=[];
@@ -253,7 +257,7 @@ const say=(t,bad)=>{st.textContent=t;st.classList.toggle('bad',!!bad)};
 const fmt=s=>{s=Math.max(0,Math.floor(s||0));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
 const stamp=()=>{const d=new Date(),p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'_'+p(d.getHours())+p(d.getMinutes())};
 const setText=(id,t)=>{if(lastUI[id]!==t){lastUI[id]=t;$(id).textContent=t}};
-const useBuffer=()=>!!abuf&&!forceElement;
+const useBuffer=()=>!!abuf&&!forceElement&&!elNode;
 const clampT=t=>Math.max(0,Math.min((v.duration||0)-0.05,t));
 /* where the viewer is in the video: while frozen, the frozen frame's time */
 const logicalTime=()=>(recording&&phase==='hold')?liveAt:v.currentTime;
@@ -293,20 +297,24 @@ function prepareAudio(f,tok){
   }).catch(()=>{if(tok===decodeTok)document.body.dataset.audio='element'});
 }
 
-/* ---------- the "include the video's sound" switch: affects what you hear and what is recorded ---------- */
+/* ---------- two separate switches: what you hear, and what goes into the recording ---------- */
 function applyMix(){
-  const on=mix.checked;
-  if(ctx&&vidBus)vidBus.gain.setTargetAtTime(on?1:0,ctx.currentTime,0.015);
+  if(ctx&&monGain){
+    monGain.gain.setTargetAtTime(hear.checked?1:0,ctx.currentTime,0.015);
+    recGain.gain.setTargetAtTime(mix.checked?1:0,ctx.currentTime,0.015);
+  }
   const routed=ctx&&ctxMode==='element'&&elNode;          /* element sound runs through the audio engine */
   const fromMemory=recording&&ctxMode==='buffer';          /* sound comes from the decoded copy */
-  v.muted=fromMemory?true:(routed?false:!on);
+  v.muted=fromMemory?true:(routed?false:!hear.checked);
+  cv.muted=!hear.checked;
 }
 mix.addEventListener('change',applyMix);
+hear.addEventListener('change',applyMix);
 
 /* ---------- transport ---------- */
 function resumeCtx(){if(ctx&&ctx.state!=='running'&&ctx.state!=='closed')ctx.resume().catch(()=>{})}
 function toggle(){
-  if(!v.src)return;
+  if(!v.src||finishing)return;
   resumeCtx();
   if(v.paused){
     if(recording){
@@ -317,7 +325,7 @@ function toggle(){
 }
 function syncPP(){$('ppi').innerHTML=v.paused?PLAY:PAUSE;$('pp').setAttribute('aria-label',v.paused?'Play':'Pause')}
 function jump(t){
-  if(!v.src)return;t=clampT(t);
+  if(!v.src||finishing)return;t=clampT(t);
   if(!recording){v.currentTime=t;return}
   /* during recording: freeze the picture, move the video to just before the target,
      and continue live once it gets there, so no frames are skipped or repeated */
@@ -414,13 +422,16 @@ function buildGraph(){
   recIn=ctx.createGain();
   const dl=ctx.createDelay(0.5);dl.delayTime.value=AV_DELAY;
   recIn.connect(dl);dl.connect(dest);
-  vidBus=ctx.createGain();vidBus.gain.value=mix.checked?1:0;
-  vidBus.connect(ctx.destination);vidBus.connect(recIn);
+  vidBus=ctx.createGain();
+  monGain=ctx.createGain();monGain.gain.value=hear.checked?1:0;
+  recGain=ctx.createGain();recGain.gain.value=mix.checked?1:0;
+  vidBus.connect(monGain);monGain.connect(ctx.destination);
+  vidBus.connect(recGain);recGain.connect(recIn);
   elNode=null;elGate=null;
 }
 async function closeCtx(){
   if(!ctx)return;
-  const c=ctx;ctx=null;dest=vidBus=recIn=null;elNode=elGate=null;
+  const c=ctx;ctx=null;dest=vidBus=monGain=recGain=recIn=null;elNode=elGate=null;
   try{await c.close()}catch(e){}
 }
 
@@ -487,7 +498,6 @@ async function start(){
       elNode=ctx.createMediaElementSource(v);elGate=ctx.createGain();
       elNode.connect(elGate);elGate.connect(vidBus);
     }
-    vidBus.gain.value=mix.checked?1:0;
     micNode=ctx.createMediaStreamSource(mic);micNode.connect(recIn);
     analyser=ctx.createAnalyser();analyser.fftSize=1024;abytes=new Uint8Array(analyser.fftSize);micNode.connect(analyser);
 
@@ -505,15 +515,15 @@ async function start(){
     try{rec=new MediaRecorder(stream,opts)}catch(e){rec=new MediaRecorder(stream)}
     chunks=[];
     rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
-    rec.onstop=finish;
-    rec.onerror=e=>{say('Recording error: '+((e.error&&e.error.message)||'unknown'),1)};
+    rec.onstop=()=>finish();
+    rec.onerror=e=>{say('Recording error: '+((e.error&&e.error.message)||'unknown'),1);finish()};
 
-    recording=true;t0=performance.now();lastDraw=0;log.length=0;showT=null;
+    recording=true;finishing=false;t0=performance.now();lastDraw=0;log.length=0;showT=null;
     applyMix();
     phase='live';drawLive();
     if(v.paused){freeze();liveAt=clampT(v.currentTime);v.currentTime=Math.max(0,liveAt-PRE)}
     else{gate(true);L('live')}
-    rec.start();
+    rec.start(1000);   /* 1-second pieces: nothing is lost even if Safari never reports the stop */
     L('recstart');
     if(!v.paused&&phase==='live')audioStart();
 
@@ -535,18 +545,35 @@ function cleanupMic(){
   lastLit=-1;segs.forEach(el=>el.classList.remove('on'));
 }
 
+/* Finishing does not wait for Safari's "stopped" signal, which iOS sometimes never sends:
+   the recorder is asked for its last piece, then stopped, and the file is built right away. */
 function stop(){
-  if(!rec||rec.state==='inactive')return;
+  if(!recording||finishing)return;
+  finishing=true;
+  const b=$('stop');b.disabled=true;b.innerHTML='<i></i>Finishing…';
   v.pause();audioStop();drawNow();
   L('recstop');
-  setTimeout(()=>{try{rec.stop()}catch(e){finish()}},120);
+  stopWatch=setTimeout(()=>{L('watchdog');finish()},3000);
+  setTimeout(()=>{
+    if(!recording)return;
+    const r=rec;
+    if(!r||r.state==='inactive'){finish();return}
+    let done=false;
+    const go=()=>{if(done)return;done=true;try{if(r.state!=="inactive")r.stop()}catch(e){}setTimeout(()=>finish(),800)};
+    r.addEventListener('dataavailable',go,{once:true});
+    try{r.requestData()}catch(e){go()}
+    setTimeout(go,1500);
+  },250);
 }
 
 function finish(){
+  clearTimeout(stopWatch);
   if(!recording)return;
-  recording=false;
+  recording=false;finishing=false;
+  const r=rec;rec=null;
+  if(r){r.ondataavailable=null;r.onstop=null;r.onerror=null;try{if(r.state!=='inactive')r.stop()}catch(e){}}
   audioStop();
-  if(vs)vs.getTracks().forEach(t=>t.stop());vs=null;g=null;
+  try{if(vs)vs.getTracks().forEach(t=>t.stop())}catch(e){}vs=null;g=null;
   if(phase==='hold'){v.currentTime=liveAt}
   phase='live';showT=null;gate(true);
   cleanupMic();
@@ -556,8 +583,10 @@ function finish(){
   const len=fmt((performance.now()-t0)/1000);
   document.body.classList.remove('rec');
   $('reclbl').textContent='Last take';$('mlbl').textContent='Microphone off';
-  $('go').hidden=false;$('stop').hidden=true;$('cleanBtn').disabled=false;
-  const type=((rec&&rec.mimeType)||mime||'video/mp4').split(';')[0];
+  const sb=$('stop');sb.disabled=false;sb.innerHTML='<i></i>Finish recording';
+  $('go').hidden=false;sb.hidden=true;$('cleanBtn').disabled=false;
+  if(!chunks.length){say('Sorry, that take couldn’t be saved. Please try again.',1);$('reclbl').textContent='Ready';return}
+  const type=((r&&r.mimeType)||mime||'video/mp4').split(';')[0];
   outBlob=new Blob(chunks,{type});chunks=[];
   window.__out=outBlob;
   if(outUrl)URL.revokeObjectURL(outUrl);
@@ -567,7 +596,6 @@ function finish(){
   $('done').hidden=false;
   $('done').scrollIntoView({behavior:'smooth',block:'start'});
   say('Recording finished.');
-  rec=null;
 }
 
 document.addEventListener('visibilitychange',()=>{
@@ -594,7 +622,7 @@ $('again').addEventListener('click',()=>{v.currentTime=0;$('reclbl').textContent
 const cl=$('clean');let hold=0,held=false;
 function openClean(){
   if(!v.src)return;
-  v.pause();cv.currentTime=v.currentTime||0;cv.muted=!mix.checked;
+  v.pause();cv.currentTime=v.currentTime||0;cv.muted=!hear.checked;
   cl.hidden=false;document.body.style.overflow='hidden';
   $('hint').classList.add('show');setTimeout(()=>$('hint').classList.remove('show'),2500);
 }
