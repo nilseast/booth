@@ -52,7 +52,9 @@ body.rec #change{display:none}
 
 <style>
 .mon{position:relative;background:#000;border-radius:20px;overflow:hidden;aspect-ratio:16/9;max-height:58vh;margin:0 auto;box-shadow:0 0 0 1px var(--line);cursor:pointer;transform:translateZ(0)}
-.mon video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
+.mon video,#cnv{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
+#cnv{opacity:0;pointer-events:none;background:#000}
+body.rec #cnv{opacity:1}
 .empty{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:6px;text-align:center;cursor:pointer;background:radial-gradient(120% 90% at 50% 0%,#202026,#0b0b0d 70%)}
 .empty .plus{width:58px;height:58px;border-radius:50%;background:rgba(255,255,255,.08);border:1px solid var(--line);display:grid;place-items:center;margin-bottom:6px}
 .empty .plus svg{width:24px;height:24px}
@@ -72,6 +74,7 @@ body.rec .mon{box-shadow:0 0 0 2px var(--red)}
 </style>
 <div class="mon" id="mon">
   <video id="v" playsinline webkit-playsinline preload="auto"></video>
+  <canvas id="cnv" aria-hidden="true"></canvas>
   <label class="empty" id="empty" for="file">
     <div class="plus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></div>
     <b>Choose a video</b>
@@ -153,7 +156,7 @@ body.rec .recinfo .time{color:var(--red)}
     <input type="checkbox" class="sw" id="hp" checked>
   </label>
   <label class="item" for="mix">
-    <div class="txt"><b>Include the video’s sound</b><span>Can be switched mid-recording</span></div>
+    <div class="txt"><b>Include the video’s sound</b><span>Off mutes it in your ears and in the recording</span></div>
     <input type="checkbox" class="sw" id="mix" checked>
   </label>
   <div class="item">
@@ -198,7 +201,7 @@ details b{color:var(--ink);font-weight:600}
   <ul>
     <li><b>Wired headphones or the iPhone speaker give the steadiest sound.</b> AirPods and other Bluetooth headsets switch to low call-quality sound when their microphone is used.</li><li>Before you record, the video’s sound is prepared in the background. That takes a few seconds for a long video.</li>
     <li><b>Only the picture and sound are recorded.</b> The buttons, this page and the iPhone’s own controls never appear in the file. While paused, the file holds the still frame while your voice continues.</li>
-    <li>Tap the video to play or pause. Drag the bar or skip 5 seconds to jump; the jump is recorded.</li>
+    <li>Tap the video to play or pause. Drag the bar or skip 5 seconds to jump; the jump is recorded. While recording, the video waits a moment after you press play so it can restart smoothly from the exact frame where you paused.</li>
     <li>Keep the screen on and stay on this page while recording. Locking the phone or switching apps stops the recording.</li>
     <li>Add the page to your Home Screen (Share → Add to Home Screen) to open it like an app.</li>
   </ul>
@@ -210,13 +213,12 @@ details b{color:var(--ink);font-weight:600}
 #clean video{width:100%;height:100%;object-fit:contain;pointer-events:none}
 #hint{position:absolute;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);background:rgba(40,40,44,.85);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);padding:10px 16px;border-radius:999px;white-space:nowrap;font-size:14px;opacity:0;transition:opacity .4s}
 #hint.show{opacity:1}
-#cnv{position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:.01;pointer-events:none}
+
 </style>
 <div id="clean" hidden>
   <video id="cv" playsinline webkit-playsinline preload="auto"></video>
   <div id="hint">Tap to play or pause · Hold to exit</div>
 </div>
-<canvas id="cnv" aria-hidden="true"></canvas>
 
 <script>
 {
@@ -224,16 +226,20 @@ const $=id=>document.getElementById(id);
 const v=$('v'),cv=$('cv'),cnv=$('cnv'),file=$('file'),st=$('status'),mix=$('mix'),hp=$('hp'),sc=$('scrub');
 const AC=window.AudioContext||window.webkitAudioContext;
 const FPS=30,FRAME_MS=1000/FPS,IDLE_MS=200;
+/* Resuming after a pause: the video is quietly started this much earlier, behind the
+   frozen picture, so it is already playing smoothly when it reaches the paused frame. */
+const PRE=+((location.search.match(/pre=([\d.]+)/)||[])[1]||0.35);
 const AV_DELAY=+((location.search.match(/avd=([\d.]+)/)||[])[1]||0.07);
 const MAX_DECODE_BYTES=300*1024*1024,MAX_DECODE_SECS=10*60;
 const forceElement=/[?&]mode=element\b/.test(location.search);
 
 /* state */
-let url=null,curFile=null,decodeTok=0,decodeP=null,abuf=null,decodeFailed=false;
-let ctx=null,ctxMode='',vidBus=null,recGain=null,recIn=null,dest=null,elNode=null;
+let url=null,curFile=null,decodeTok=0,decodeP=null,abuf=null;
+let ctx=null,ctxMode='',vidBus=null,recIn=null,dest=null,elNode=null,elGate=null;
 let mic=null,micNode=null,analyser=null,abytes=null;
-let asrc=null,aOff=0,aT0=0,aStartedAt=0;
+let asrc=null,aOff=0,aT0=0;
 let rec=null,recording=false,chunks=[],mime='',vs=null,g=null,cw=0,ch=0,lastDraw=0,lastDrift=0;
+let snap=null,sg=null,phase='live',liveAt=0,showT=null;
 let t0=0,outBlob=null,outUrl=null,lockObj=null,drag=false,lastUI={},lastLit=-1;
 const log=window.__log=[];
 const L=(e)=>log.push([e,recording?Math.round(performance.now()-t0):-1]);
@@ -248,6 +254,9 @@ const fmt=s=>{s=Math.max(0,Math.floor(s||0));return Math.floor(s/60)+':'+String(
 const stamp=()=>{const d=new Date(),p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'_'+p(d.getHours())+p(d.getMinutes())};
 const setText=(id,t)=>{if(lastUI[id]!==t){lastUI[id]=t;$(id).textContent=t}};
 const useBuffer=()=>!!abuf&&!forceElement;
+const clampT=t=>Math.max(0,Math.min((v.duration||0)-0.05,t));
+/* where the viewer is in the video: while frozen, the frozen frame's time */
+const logicalTime=()=>(recording&&phase==='hold')?liveAt:v.currentTime;
 
 /* ---------- loading a video ---------- */
 file.addEventListener('change',()=>{
@@ -256,8 +265,8 @@ file.addEventListener('change',()=>{
   if(recording)return;
   if(url)URL.revokeObjectURL(url);
   url=URL.createObjectURL(f);curFile=f;
-  abuf=null;decodeFailed=false;decodeP=null;decodeTok++;
-  v.muted=false;v.src=url;cv.src=url;v.load();
+  abuf=null;decodeP=null;decodeTok++;
+  v.src=url;cv.src=url;v.load();applyMix();
   $('empty').hidden=true;$('change').hidden=false;sc.classList.remove('off');
   ['back','pp','fwd','go','cleanBtn'].forEach(id=>$(id).disabled=false);
   document.body.dataset.audio='pending';
@@ -272,7 +281,7 @@ v.addEventListener('error',()=>{if(v.src)say('This video can’t be played here.
 /* Decode the video's own sound once, so playback during recording comes from memory
    instead of Safari's media-element audio bridge, which stutters while the microphone is on. */
 function prepareAudio(f,tok){
-  if(forceElement||f.size>MAX_DECODE_BYTES||(v.duration&&v.duration>MAX_DECODE_SECS)){decodeFailed=true;document.body.dataset.audio='element';return Promise.resolve()}
+  if(forceElement||f.size>MAX_DECODE_BYTES||(v.duration&&v.duration>MAX_DECODE_SECS)){document.body.dataset.audio='element';return Promise.resolve()}
   return f.arrayBuffer().then(ab=>{
     if(tok!==decodeTok)return;
     const OAC=window.OfflineAudioContext||window.webkitOfflineAudioContext;
@@ -281,18 +290,43 @@ function prepareAudio(f,tok){
   }).then(buf=>{
     if(tok!==decodeTok||!buf)return;
     abuf=buf;document.body.dataset.audio='buffer';
-  }).catch(()=>{if(tok===decodeTok){decodeFailed=true;document.body.dataset.audio='element'}});
+  }).catch(()=>{if(tok===decodeTok)document.body.dataset.audio='element'});
 }
+
+/* ---------- the "include the video's sound" switch: affects what you hear and what is recorded ---------- */
+function applyMix(){
+  const on=mix.checked;
+  if(ctx&&vidBus)vidBus.gain.setTargetAtTime(on?1:0,ctx.currentTime,0.015);
+  const routed=ctx&&ctxMode==='element'&&elNode;          /* element sound runs through the audio engine */
+  const fromMemory=recording&&ctxMode==='buffer';          /* sound comes from the decoded copy */
+  v.muted=fromMemory?true:(routed?false:!on);
+}
+mix.addEventListener('change',applyMix);
 
 /* ---------- transport ---------- */
 function resumeCtx(){if(ctx&&ctx.state!=='running'&&ctx.state!=='closed')ctx.resume().catch(()=>{})}
 function toggle(){
   if(!v.src)return;
   resumeCtx();
-  if(v.paused){if(v.ended)v.currentTime=0;v.play().catch(()=>{})}else v.pause();
+  if(v.paused){
+    if(recording){
+      if(liveAt>=(v.duration||0)-0.1&&phase==='hold'){liveAt=0;showT=null;v.currentTime=0}
+    }else if(v.ended)v.currentTime=0;
+    v.play().catch(()=>{});
+  }else v.pause();
 }
 function syncPP(){$('ppi').innerHTML=v.paused?PLAY:PAUSE;$('pp').setAttribute('aria-label',v.paused?'Play':'Pause')}
-const skip=d=>{if(!v.src)return;const t=Math.max(0,Math.min((v.duration||0)-0.05,v.currentTime+d));v.currentTime=t};
+function jump(t){
+  if(!v.src)return;t=clampT(t);
+  if(!recording){v.currentTime=t;return}
+  /* during recording: freeze the picture, move the video to just before the target,
+     and continue live once it gets there, so no frames are skipped or repeated */
+  if(phase==='live')freeze();
+  liveAt=t;
+  if(v.paused){showT=t;v.currentTime=t}       /* first show the target frame, then pre-roll */
+  else{showT=null;v.currentTime=Math.max(0,t-PRE)}
+}
+const skip=d=>jump(logicalTime()+d);
 $('pp').addEventListener('click',toggle);
 $('back').addEventListener('click',()=>skip(-5));
 $('fwd').addEventListener('click',()=>skip(5));
@@ -302,19 +336,22 @@ document.addEventListener('keydown',e=>{
   if(e.code==='Space'&&e.target===document.body){e.preventDefault();toggle()}
   if(e.target===sc&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){e.preventDefault();skip(e.key==='ArrowLeft'?-5:5)}
 });
-mix.addEventListener('change',()=>{if(recGain)recGain.gain.setTargetAtTime(mix.checked?1:0,ctx.currentTime,0.02)});
 
-let seekPending=null,seekBusy=false;
-function seekTo(t){seekPending=t;if(!seekBusy)flushSeek()}
-function flushSeek(){if(seekPending==null){seekBusy=false;return}seekBusy=true;v.currentTime=seekPending;seekPending=null}
-v.addEventListener('seeked',()=>{if(seekPending!=null)flushSeek();else seekBusy=false});
-const seekFromEvent=e=>{const r=sc.getBoundingClientRect();const p=Math.min(1,Math.max(0,(e.clientX-r.left)/r.width));if(v.duration)seekTo(Math.min(v.duration-0.05,p*v.duration))};
+let scrubT=null,scrubTimer=0;
+const seekFromEvent=e=>{
+  const r=sc.getBoundingClientRect();const p=Math.min(1,Math.max(0,(e.clientX-r.left)/r.width));
+  if(!v.duration)return;
+  scrubT=p*v.duration;
+  if(!recording){if(!v.seeking)v.currentTime=clampT(scrubT)}
+  lastUI.bar=null;
+};
 sc.addEventListener('pointerdown',e=>{if(!v.src)return;drag=true;try{sc.setPointerCapture(e.pointerId)}catch(x){}seekFromEvent(e)});
 sc.addEventListener('pointermove',e=>{if(drag)seekFromEvent(e)});
-sc.addEventListener('pointerup',()=>{drag=false});
-sc.addEventListener('pointercancel',()=>{drag=false});
+const endScrub=()=>{if(!drag)return;drag=false;if(scrubT!=null){jump(scrubT);scrubT=null}};
+sc.addEventListener('pointerup',endScrub);
+sc.addEventListener('pointercancel',endScrub);
 
-/* ---------- the video's sound during recording (buffer mode) ---------- */
+/* ---------- the video's sound during recording (decoded copy) ---------- */
 function audioStop(){
   if(!asrc)return;
   const s=asrc;asrc=null;
@@ -323,72 +360,100 @@ function audioStop(){
 }
 function audioStart(){
   audioStop();
-  if(!recording||!useBuffer()||!ctx||v.paused||v.seeking)return;
+  if(!recording||ctxMode!=='buffer'||!ctx||v.paused||v.seeking)return;
   const off=v.currentTime;
   if(off>=abuf.duration)return;
   resumeCtx();
   const s=ctx.createBufferSource();
   s.buffer=abuf;s.connect(vidBus);
-  aT0=ctx.currentTime+0.01;aOff=off;
+  aT0=ctx.currentTime+0.005;aOff=off;
   s.start(aT0,off);
-  asrc=s;aStartedAt=performance.now();L('astart');
+  asrc=s;L('astart');
 }
-v.addEventListener('playing',()=>{L('playing');if(asrc&&performance.now()-aStartedAt<300&&Math.abs(aOff-v.currentTime)<0.3)return;audioStart()});
-v.addEventListener('play',()=>{L('play');syncPP()});
-v.addEventListener('pause',()=>{L('pause');syncPP();audioStop();drawNow()});
+function gate(on){if(elGate&&ctx)elGate.gain.setTargetAtTime(on?1:0,ctx.currentTime,0.01)}
+
+/* ---------- frozen picture ("hold") and going live ---------- */
+function freeze(){
+  if(!g)return;
+  sg.drawImage(cnv,0,0);
+  phase='hold';audioStop();gate(false);L('hold');
+}
+function goLive(now){
+  phase='live';L('live');
+  drawNow(now);
+  audioStart();gate(true);
+}
+
+v.addEventListener('play',()=>{L('play');syncPP();if(recording)showT=null});
+v.addEventListener('playing',()=>{L('playing');if(recording&&phase==='live'&&ctxMode==='buffer'&&!asrc)audioStart()});
+v.addEventListener('pause',()=>{
+  L('pause');syncPP();
+  if(!recording)return;
+  if(phase==='live'){drawLive();freeze();liveAt=clampT(v.currentTime)}
+  if(!v.seeking&&showT==null&&Math.abs(v.currentTime-Math.max(0,liveAt-PRE))>0.02)v.currentTime=Math.max(0,liveAt-PRE);
+});
 v.addEventListener('ended',()=>{syncPP();audioStop()});
 v.addEventListener('waiting',()=>{L('waiting');audioStop()});
-v.addEventListener('seeking',()=>{L('seeking');audioStop()});
-v.addEventListener('seeked',()=>{L('seeked');drawNow();if(!v.paused)audioStart()});
+v.addEventListener('seeking',()=>{L('seeking');if(phase==='live')audioStop()});
+v.addEventListener('seeked',()=>{
+  L('seeked');
+  if(!recording)return;
+  if(showT!=null&&v.paused){
+    if(Math.abs(v.currentTime-showT)<0.15){g.drawImage(v,0,0,cw,ch);sg.drawImage(cnv,0,0);lastDraw=performance.now()}
+    showT=null;
+    v.currentTime=Math.max(0,liveAt-PRE);
+  }
+});
 
 /* ---------- audio engine ---------- */
 function buildGraph(){
-  const lh=(location.search.match(/lat=(\w+)/)||[])[1]||'balanced';
-  ctx=new AC({latencyHint:lh});
+  ctx=new AC({latencyHint:'balanced'});
   dest=ctx.createMediaStreamDestination();
   /* The picture reaches the recorder a little later than the sound, so the
      recorded sound is held back by a fixed amount to keep lips and sound in sync. */
   recIn=ctx.createGain();
-  const dl=ctx.createDelay(0.5);dl.delayTime.value=AV_DELAY+(useBuffer()?0.03:0);
+  const dl=ctx.createDelay(0.5);dl.delayTime.value=AV_DELAY;
   recIn.connect(dl);dl.connect(dest);
-  vidBus=ctx.createGain();
-  recGain=ctx.createGain();
-  vidBus.connect(ctx.destination);
-  vidBus.connect(recGain);recGain.connect(recIn);
-  elNode=null;
+  vidBus=ctx.createGain();vidBus.gain.value=mix.checked?1:0;
+  vidBus.connect(ctx.destination);vidBus.connect(recIn);
+  elNode=null;elGate=null;
 }
 async function closeCtx(){
   if(!ctx)return;
-  const c=ctx;ctx=null;dest=vidBus=recGain=recIn=null;
+  const c=ctx;ctx=null;dest=vidBus=recIn=null;elNode=elGate=null;
   try{await c.close()}catch(e){}
 }
 
 /* ---------- frame drawing ---------- */
-function drawNow(at){
-  if(!recording||!g)return;
+function drawLive(at){
+  if(!g)return;
   try{g.drawImage(v,0,0,cw,ch)}catch(e){}
   lastDraw=at||performance.now();
 }
+function drawNow(at){
+  if(!recording||!g)return;
+  if(phase==='live')drawLive(at);
+  else{g.drawImage(snap,0,0);lastDraw=at||performance.now()}
+}
 
-/* one loop for drawing, drift correction and the on-screen numbers */
+/* one loop for drawing, going live, drift correction and the on-screen numbers */
 function loop(now){
-  if(recording){
-    const due=(!v.paused&&!v.seeking)?FRAME_MS-6:IDLE_MS;
+  if(recording&&g){
+    if(phase==='hold'&&!v.paused&&!v.seeking&&v.readyState>=2&&v.currentTime>=liveAt-0.01)goLive(now);
+    const due=(phase==='live'&&!v.paused&&!v.seeking)?FRAME_MS-6:IDLE_MS;
     if(now-lastDraw>=due)drawNow(now);
-    if(asrc&&!v.paused&&!v.seeking&&now-lastDrift>500){
+    if(asrc&&phase==='live'&&!v.paused&&!v.seeking&&now-lastDrift>500){
       lastDrift=now;
       const pos=aOff+(ctx.currentTime-aT0);
       if(Math.abs(pos-v.currentTime)>0.2){L('resync');audioStart()}
     }
     if(ctx&&ctx.state!=='running')resumeCtx();
   }
-  const d=v.duration||0,c=v.currentTime||0;
+  const d=v.duration||0,c=drag&&scrubT!=null?scrubT:logicalTime();
   setText('cur',fmt(c));setText('dur',fmt(d));
   const pct=(d?Math.min(100,c/d*100):0).toFixed(2)+'%';
   if(lastUI.bar!==pct){lastUI.bar=pct;$('bar').style.width=pct}
-  if(recording){
-    const t=fmt((performance.now()-t0)/1000);setText('clock',t);setText('clock2',t);
-  }
+  if(recording){const t=fmt((performance.now()-t0)/1000);setText('clock',t);setText('clock2',t)}
   if(analyser){
     analyser.getByteTimeDomainData(abytes);
     let s=0;for(let i=0;i<abytes.length;i+=2){const y=(abytes[i]-128)/128;s+=y*y}
@@ -418,8 +483,11 @@ async function start(){
     if(useBuffer()){await closeCtx();buildGraph();ctxMode='buffer'}
     else if(!ctx||ctxMode!=='element'){await closeCtx();buildGraph();ctxMode='element'}
     try{await ctx.resume()}catch(e){}
-    if(ctxMode==='element'&&!elNode){elNode=ctx.createMediaElementSource(v);elNode.connect(vidBus)}
-    recGain.gain.value=mix.checked?1:0;
+    if(ctxMode==='element'&&!elNode){
+      elNode=ctx.createMediaElementSource(v);elGate=ctx.createGain();
+      elNode.connect(elGate);elGate.connect(vidBus);
+    }
+    vidBus.gain.value=mix.checked?1:0;
     micNode=ctx.createMediaStreamSource(mic);micNode.connect(recIn);
     analyser=ctx.createAnalyser();analyser.fftSize=1024;abytes=new Uint8Array(analyser.fftSize);micNode.connect(analyser);
 
@@ -428,6 +496,7 @@ async function start(){
     cw=Math.round(w*k/2)*2;ch=Math.round(h*k/2)*2;
     cnv.width=cw;cnv.height=ch;
     g=cnv.getContext('2d',{alpha:false});
+    snap=snap||document.createElement('canvas');snap.width=cw;snap.height=ch;sg=snap.getContext('2d',{alpha:false});
     g.fillStyle='#000';g.fillRect(0,0,cw,ch);
     vs=cnv.captureStream(FPS);
     const stream=new MediaStream([...vs.getVideoTracks(),...dest.stream.getAudioTracks()]);
@@ -439,12 +508,14 @@ async function start(){
     rec.onstop=finish;
     rec.onerror=e=>{say('Recording error: '+((e.error&&e.error.message)||'unknown'),1)};
 
-    recording=true;t0=performance.now();lastDraw=0;log.length=0;
-    if(ctxMode==='buffer')v.muted=true;
-    drawNow();
+    recording=true;t0=performance.now();lastDraw=0;log.length=0;showT=null;
+    applyMix();
+    phase='live';drawLive();
+    if(v.paused){freeze();liveAt=clampT(v.currentTime);v.currentTime=Math.max(0,liveAt-PRE)}
+    else{gate(true);L('live')}
     rec.start();
     L('recstart');
-    if(!v.paused)audioStart();
+    if(!v.paused&&phase==='live')audioStart();
 
     document.body.classList.add('rec');
     $('reclbl').textContent='Recording';$('mlbl').textContent='Microphone';
@@ -476,9 +547,11 @@ function finish(){
   recording=false;
   audioStop();
   if(vs)vs.getTracks().forEach(t=>t.stop());vs=null;g=null;
+  if(phase==='hold'){v.currentTime=liveAt}
+  phase='live';showT=null;gate(true);
   cleanupMic();
   if(ctxMode==='buffer')closeCtx();
-  v.muted=false;
+  applyMix();
   try{lockObj&&lockObj.release()}catch(e){}lockObj=null;
   const len=fmt((performance.now()-t0)/1000);
   document.body.classList.remove('rec');
@@ -521,7 +594,7 @@ $('again').addEventListener('click',()=>{v.currentTime=0;$('reclbl').textContent
 const cl=$('clean');let hold=0,held=false;
 function openClean(){
   if(!v.src)return;
-  v.pause();cv.currentTime=v.currentTime||0;
+  v.pause();cv.currentTime=v.currentTime||0;cv.muted=!mix.checked;
   cl.hidden=false;document.body.style.overflow='hidden';
   $('hint').classList.add('show');setTimeout(()=>$('hint').classList.remove('show'),2500);
 }
