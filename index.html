@@ -3,124 +3,200 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0d0d0f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Booth">
 <title>Commentary Booth</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-/* VOICE: calm, practical, a tool you use one-handed late at night
-   IDEA: a commentary booth: the monitor, a transport bar and a tally light
+/* VOICE: quiet, precise, a pro recording tool that feels native on iPhone
+   IDEA: a broadcast commentary booth: monitor, transport, tally light, level meter
    PICTURE: the video monitor itself, large, at the top
-   COLOUR and TYPE: booth charcoal, warm white, tally red; Barlow Condensed + Barlow
-   LAYOUT: monitor, big transport row, record button, status, then the result */
-:root{color-scheme:dark;--bg:#121212;--panel:#1c1c1c;--line:#303030;--ink:#f3efe8;--dim:#a8a29a;--red:#ff3b30}
+   COLOUR and TYPE: graphite panels, soft white, one tally red; Inter with tabular numbers
+   LAYOUT: one centred phone-width column: monitor, scrub bar, transport, record card, settings */
+:root{color-scheme:dark;--bg:#0d0d0f;--panel:#17171a;--panel2:#1f1f23;--line:rgba(255,255,255,.08);--ink:#f5f5f7;--dim:#9a9aa3;--faint:#5f5f68;--red:#ff3b30;--amber:#ffb340;--green:#34c759}
 *{box-sizing:border-box;min-width:0}
-html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,-apple-system,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent;-webkit-font-smoothing:antialiased}
 body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-button,label.btn{font:600 17px/1 Barlow,system-ui,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:14px;min-height:52px;padding:0 18px;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;-webkit-user-select:none;user-select:none}
-button:disabled{opacity:.35;cursor:default}
-button:focus-visible,label.btn:focus-within{outline:2px solid var(--ink);outline-offset:2px}
+button,label.btn{font:600 16px/1 Inter,system-ui,sans-serif;color:var(--ink);background:var(--panel2);border:1px solid var(--line);border-radius:14px;min-height:50px;padding:0 18px;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;-webkit-user-select:none;user-select:none;transition:transform .12s,background .2s,opacity .2s}
+button:active:not(:disabled),label.btn:active{transform:scale(.97)}
+button:disabled{opacity:.3;cursor:default}
+button:focus-visible,label.btn:focus-within,.scrub:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 
 <style>
-.wrap{max-width:760px;margin:0 auto;padding:20px max(4vw,14px) 40px}
-h1{font:600 clamp(32px,8vw,44px)/1.05 "Barlow Condensed",sans-serif;margin:0 0 4px;text-wrap:balance}
-.lede{color:var(--dim);margin:0 0 18px}
+.wrap{max-width:580px;margin:0 auto;padding:14px 16px 48px}
+.top{display:flex;align-items:center;gap:12px;padding:6px 2px 16px}
+.mark{width:38px;height:38px;border-radius:11px;background:linear-gradient(160deg,#2a2a30,#141417);border:1px solid var(--line);display:grid;place-items:center;flex:none}
+.mark svg{width:20px;height:20px}
+.top h1{font-size:19px;font-weight:700;letter-spacing:-.01em;margin:0;line-height:1.1}
+.top p{margin:2px 0 0;font-size:13px;color:var(--dim)}
+.top .btn{margin-left:auto;min-height:38px;padding:0 14px;font-size:14px;border-radius:999px}
+body.rec #change{display:none}
 </style>
 <div class="wrap">
-<h1>Commentary Booth</h1>
-<p class="lede">Talk over a video. Pause it, keep talking, play again. The finished file shows only the video and your voice.</p>
+<header class="top">
+  <div class="mark" aria-hidden="true"><svg viewBox="0 0 20 20"><rect x="7" y="2" width="6" height="10" rx="3" fill="#f5f5f7"/><path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v3" stroke="#f5f5f7" stroke-width="1.6" fill="none" stroke-linecap="round"/><circle cx="16" cy="4" r="2.4" fill="#ff3b30"/></svg></div>
+  <div><h1>Commentary Booth</h1><p>Talk over any video</p></div>
+  <label class="btn" id="change" for="file" hidden>Change video</label>
+</header>
 
 <style>
-.mon{position:relative;background:#000;border-radius:18px;overflow:hidden;aspect-ratio:16/9;max-height:62vh;margin:0 auto;border:1px solid var(--line);cursor:pointer}
+.mon{position:relative;background:#000;border-radius:20px;overflow:hidden;aspect-ratio:16/9;max-height:58vh;margin:0 auto;box-shadow:0 0 0 1px var(--line),0 20px 50px -20px rgba(0,0,0,.9);cursor:pointer;transition:box-shadow .3s}
 .mon video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
-.empty{position:absolute;inset:0;display:grid;place-content:center;gap:10px;text-align:center;color:var(--dim);cursor:pointer;background:radial-gradient(circle at 50% 40%,#262626,#0b0b0b 70%)}
-.empty b{font:600 22px/1.1 Barlow,sans-serif;color:var(--ink);display:inline-flex;align-items:center;gap:10px;justify-content:center}
-.empty svg{width:56px;height:56px;margin:0 auto;opacity:.9}
-.badge{position:absolute;top:12px;left:12px;display:none;align-items:center;gap:8px;background:rgba(0,0,0,.6);padding:6px 12px;border-radius:999px;font:600 15px/1 Barlow,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
-.badge i{width:10px;height:10px;border-radius:50%;background:var(--red);animation:blink 1.2s infinite}
+.empty{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:6px;text-align:center;cursor:pointer;background:radial-gradient(120% 90% at 50% 0%,#202026,#0b0b0d 70%)}
+.empty .plus{width:58px;height:58px;border-radius:50%;background:rgba(255,255,255,.08);border:1px solid var(--line);display:grid;place-items:center;margin-bottom:6px}
+.empty .plus svg{width:24px;height:24px}
+.empty b{font-size:18px;font-weight:600}
+.empty span{font-size:14px;color:var(--dim)}
+.badge{position:absolute;top:12px;left:12px;display:none;align-items:center;gap:7px;background:rgba(0,0,0,.55);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);padding:6px 11px 6px 9px;border-radius:999px;font-size:13px;font-weight:600}
+.badge i{width:8px;height:8px;border-radius:50%;background:var(--red);animation:blink 1.2s infinite}
 @keyframes blink{50%{opacity:.25}}
 body.rec .badge{display:inline-flex}
-body.rec .mon{border-color:var(--red);box-shadow:0 0 0 2px var(--red)}
-.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+body.rec .mon{box-shadow:0 0 0 2px var(--red),0 20px 60px -18px rgba(255,59,48,.45)}
+.scrubrow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;margin-top:14px;font-size:13px;color:var(--dim)}
+.scrub{position:relative;height:28px;cursor:pointer;touch-action:none}
+.scrub::before{content:"";position:absolute;left:0;right:0;top:12px;height:4px;border-radius:4px;background:rgba(255,255,255,.12)}
+#bar{position:absolute;left:0;top:12px;height:4px;border-radius:4px;background:var(--ink);width:0}
+#bar::after{content:"";position:absolute;right:-7px;top:-5px;width:14px;height:14px;border-radius:50%;background:var(--ink);box-shadow:0 1px 4px rgba(0,0,0,.5)}
+.scrub.off{opacity:.3;pointer-events:none}
 </style>
 <div class="mon" id="mon">
   <video id="v" playsinline webkit-playsinline preload="auto"></video>
   <label class="empty" id="empty" for="file">
-    <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><rect x="6" y="14" width="52" height="36" rx="6"/><path d="M27 24v16l13-8z" fill="currentColor"/></svg>
+    <div class="plus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></div>
     <b>Choose a video</b>
     <span>From Photos or Files</span>
   </label>
-  <span class="badge" id="badge"><i></i><span id="clock">REC 0:00</span></span>
+  <span class="badge"><i></i><span class="num" id="clock2">0:00</span></span>
 </div>
 <input type="file" id="file" accept="video/*" class="sr">
+<div class="scrubrow">
+  <span class="num" id="cur">0:00</span>
+  <div class="scrub off" id="scrub" role="slider" aria-label="Video position" tabindex="0"><div id="bar"></div></div>
+  <span class="num" id="dur">0:00</span>
+</div>
 
 <style>
-.transport{display:grid;grid-template-columns:1fr 1.6fr 1fr;gap:10px;margin-top:14px}
-.transport svg{width:22px;height:22px}
-#pp{font-size:19px}
-.go{display:grid;margin-top:10px}
-#go{background:var(--red);border-color:var(--red);color:#fff;font-size:19px;min-height:58px}
-#stop{background:var(--ink);color:#121212;border-color:var(--ink);font-size:19px;min-height:58px}
-#go svg,#stop svg{width:18px;height:18px}
-#status{min-height:1.5em;margin:12px 2px 0;color:var(--dim)}
-#status.bad{color:#ffb4ac}
-.opts{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px;align-items:center}
-.opts .toggle{display:inline-flex;align-items:center;gap:10px;min-height:44px;padding:0 4px;cursor:pointer}
-.opts input[type=checkbox]{width:22px;height:22px;accent-color:var(--red)}
-.opts button,.opts label.btn{min-height:44px;font-size:16px}
-body.rec #change{display:none}
+.transport{display:flex;align-items:center;justify-content:center;gap:28px;margin:10px 0 18px}
+.skip{width:54px;height:54px;min-height:0;padding:0;border-radius:50%;background:transparent;border:0;flex-direction:column;gap:0}
+.skip svg{width:28px;height:28px}
+.skip small{font-size:10px;font-weight:700;margin-top:-19px;margin-bottom:9px}
+#pp{width:76px;height:76px;min-height:0;padding:0;border-radius:50%;background:var(--ink);color:#0d0d0f;border:0;box-shadow:0 8px 24px -8px rgba(255,255,255,.25)}
+#pp svg{width:30px;height:30px}
 </style>
 <div class="transport">
-  <button id="back" disabled aria-label="Back 5 seconds"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 3v5h5"/></svg>5 s</button>
-  <button id="pp" disabled><svg id="ppi" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg><span id="ppt">Play</span></button>
-  <button id="fwd" disabled aria-label="Forward 5 seconds">5 s<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 12a8 8 0 1 1-3-6.2"/><path d="M20 3v5h-5"/></svg></button>
-</div>
-<div class="go">
-  <button id="go" disabled><svg viewBox="0 0 20 20" fill="currentColor"><circle cx="10" cy="10" r="8"/></svg>Start recording</button>
-  <button id="stop" hidden><svg viewBox="0 0 20 20" fill="currentColor"><rect x="3" y="3" width="14" height="14" rx="2"/></svg>Finish recording</button>
-</div>
-<p id="status" role="status">Choose a video to begin.</p>
-<div class="opts">
-  <label class="toggle"><input type="checkbox" id="mix" checked> Include the video’s own sound</label>
-  <label class="btn" id="change" for="file">Change video</label>
-  <button id="cleanBtn" disabled>Clean player</button>
+  <button class="skip" id="back" disabled aria-label="Back 5 seconds"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 14a9 9 0 1 0 3.2-6.9"/><path d="M5 4v5h5"/></svg><small>5</small></button>
+  <button id="pp" disabled aria-label="Play"><svg id="ppi" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg></button>
+  <button class="skip" id="fwd" disabled aria-label="Forward 5 seconds"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 14a9 9 0 1 1-3.2-6.9"/><path d="M23 4v5h-5"/></svg><small>5</small></button>
 </div>
 
 <style>
-#done{margin-top:28px;padding:18px;background:var(--panel);border:1px solid var(--line);border-radius:18px}
-#done h2{font:600 26px/1.1 "Barlow Condensed",sans-serif;margin:0 0 12px}
-#out{width:100%;max-height:60vh;background:#000;border-radius:12px;display:block}
-#done .row{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
-#save{background:var(--ink);color:#121212;border-color:var(--ink);flex:1 1 200px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:16px}
+.recinfo{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.recinfo .lbl{font-size:13px;color:var(--dim)}
+.recinfo .time{font-size:28px;font-weight:600;letter-spacing:-.02em;line-height:1.1}
+body.rec .recinfo .time{color:var(--red)}
+.meter{display:flex;gap:3px;align-items:flex-end;height:26px}
+.meter span{width:5px;height:100%;border-radius:2px;background:rgba(255,255,255,.1);transition:background .06s}
+.meter span.on{background:var(--green)}
+.meter span:nth-child(n+11).on{background:var(--amber)}
+.meter span:nth-child(n+14).on{background:var(--red)}
+.mlbl{font-size:11px;color:var(--faint);text-align:right;margin-top:4px}
+#go,#stop{width:100%;min-height:56px;font-size:17px;border-radius:16px}
+#go{background:var(--red);border-color:transparent;color:#fff}
+#stop{background:var(--ink);color:#0d0d0f;border-color:transparent}
+#go i{width:12px;height:12px;border-radius:50%;background:#fff}
+#stop i{width:12px;height:12px;border-radius:3px;background:var(--red)}
+#status{min-height:1.4em;margin:12px 4px 0;font-size:14px;color:var(--dim);text-align:center}
+#status.bad{color:#ff9f97}
 </style>
-<section id="done" hidden>
-  <h2>Your recording</h2>
-  <video id="out" controls playsinline></video>
-  <div class="row">
-    <button id="save">Save video</button>
-    <button id="again">Record another take</button>
+<section class="card">
+  <div class="recinfo">
+    <div><div class="lbl" id="reclbl">Ready</div><div class="time num" id="clock">0:00</div></div>
+    <div><div class="meter" id="meter" aria-hidden="true"></div><div class="mlbl" id="mlbl">Microphone off</div></div>
+  </div>
+  <button id="go" disabled><i></i>Start recording</button>
+  <button id="stop" hidden><i></i>Finish recording</button>
+</section>
+<p id="status" role="status">Choose a video to begin.</p>
+
+<style>
+.list{margin-top:18px;padding:4px 16px}
+.item{display:flex;align-items:center;gap:14px;min-height:62px;border-bottom:1px solid var(--line)}
+.item:last-child{border-bottom:0}
+.item .txt{flex:1}
+.item b{display:block;font-weight:500;font-size:16px}
+.item span{display:block;font-size:13px;color:var(--dim);line-height:1.35}
+.sw{appearance:none;-webkit-appearance:none;width:51px;height:31px;border-radius:999px;background:#39393f;position:relative;cursor:pointer;flex:none;margin:0;transition:background .2s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 2px 4px rgba(0,0,0,.3);transition:transform .2s}
+.sw:checked{background:var(--green)}
+.sw:checked::after{transform:translateX(20px)}
+.sw:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+.row-btn{all:unset;display:flex;align-items:center;gap:14px;width:100%;min-height:62px;cursor:pointer}
+.row-btn:disabled{opacity:.3;cursor:default}
+.row-btn:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:8px}
+.chev{width:16px;height:16px;color:var(--faint);flex:none}
+</style>
+<section class="card list">
+  <label class="item" for="mix">
+    <div class="txt"><b>Include the video’s sound</b><span>Can be switched mid-recording</span></div>
+    <input type="checkbox" class="sw" id="mix" checked>
+  </label>
+  <div class="item">
+    <button class="row-btn" id="cleanBtn" disabled>
+      <div class="txt"><b>Clean player</b><span>Full-screen video without controls, for iPhone screen recording</span></div>
+      <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3l5 5-5 5"/></svg>
+    </button>
   </div>
 </section>
 
 <style>
-details{margin-top:28px;border-top:1px solid var(--line);padding-top:14px}
-summary{font-weight:600;cursor:pointer;min-height:44px;display:flex;align-items:center}
-details li{margin:6px 0;color:var(--dim)}
+#done{margin-top:18px}
+#done h2{font-size:18px;font-weight:700;margin:0 0 2px}
+#done p{margin:0 0 12px;font-size:14px;color:var(--dim)}
+#out{width:100%;max-height:56vh;background:#000;border-radius:14px;display:block}
+#done .row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+#save{background:var(--ink);color:#0d0d0f;border-color:transparent}
+#save svg{width:18px;height:18px}
+</style>
+<section class="card" id="done" hidden>
+  <h2>Your recording</h2>
+  <p id="donemeta">Check it, then save it to Photos.</p>
+  <video id="out" controls playsinline></video>
+  <div class="row">
+    <button id="again">New take</button>
+    <button id="save"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Save video</button>
+  </div>
+</section>
+
+<style>
+details{margin-top:22px;padding:0 4px}
+summary{font-size:14px;font-weight:600;color:var(--dim);cursor:pointer;min-height:44px;display:flex;align-items:center;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";margin-left:auto;font-size:20px;font-weight:400}
+details[open] summary::after{content:"–"}
+details ul{margin:0;padding-left:18px}
+details li{margin:8px 0;font-size:14px;color:var(--dim)}
 details b{color:var(--ink);font-weight:600}
 </style>
 <details>
-  <summary>Tips and how it works</summary>
+  <summary>Tips</summary>
   <ul>
     <li><b>Wear headphones</b> so the microphone doesn’t pick up the video’s sound from the speaker.</li>
     <li><b>Only the picture and sound are recorded.</b> The buttons, this page and the iPhone’s own controls never appear in the file. While paused, the file holds the still frame while your voice continues.</li>
-    <li>Tap the video itself to play or pause. Skipping back or forward is recorded as a jump.</li>
-    <li>You can switch the video’s own sound on or off in the middle of a recording.</li>
+    <li>Tap the video to play or pause. Drag the bar or skip 5 seconds to jump; the jump is recorded.</li>
     <li>Keep the screen on and stay on this page while recording.</li>
-    <li><b>“No microphone access”?</b> The Claude app blocks the microphone inside its previews. Open the version of this page you host yourself in Safari. Or use <b>Clean player</b>: a full-screen video with no buttons (tap to play or pause, hold to exit). Record that with iPhone screen recording, microphone on, then trim the start and end and crop in Photos.</li>
+    <li>Add the page to your Home Screen (Share → Add to Home Screen) to open it like an app.</li>
   </ul>
 </details>
 </div>
@@ -128,7 +204,7 @@ details b{color:var(--ink);font-weight:600}
 <style>
 #clean{position:fixed;inset:0;background:#000;z-index:10;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:manipulation}
 #clean video{width:100%;height:100%;object-fit:contain;pointer-events:none}
-#hint{position:absolute;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);background:rgba(40,40,40,.85);padding:10px 16px;border-radius:999px;white-space:nowrap;font-size:15px;opacity:0;transition:opacity .4s}
+#hint{position:absolute;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);background:rgba(40,40,44,.85);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);padding:10px 16px;border-radius:999px;white-space:nowrap;font-size:14px;opacity:0;transition:opacity .4s}
 #hint.show{opacity:1}
 #cnv{position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:.01;pointer-events:none}
 </style>
@@ -141,11 +217,16 @@ details b{color:var(--ink);font-weight:600}
 <script>
 {
 const $=id=>document.getElementById(id);
-const v=$('v'),cv=$('cv'),cnv=$('cnv'),file=$('file'),st=$('status'),mix=$('mix');
-let url=null,rec=null,chunks=[],ctx=null,mic=null,micNode=null,dest=null,vidNode=null,recGain=null,vs=null,raf=0,t0=0,tick=0,mime='',outBlob=null,outUrl=null,lockObj=null;
+const v=$('v'),cv=$('cv'),cnv=$('cnv'),file=$('file'),st=$('status'),mix=$('mix'),sc=$('scrub');
+let url=null,rec=null,chunks=[],ctx=null,mic=null,micNode=null,analyser=null,buf=null,dest=null,vidNode=null,recGain=null,vs=null,raf=0,t0=0,tick=0,mime='',outBlob=null,outUrl=null,lockObj=null,drag=false;
+
+const PLAY='<path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/>';
+const PAUSE='<rect x="6" y="4.5" width="4.2" height="15" rx="1.3"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1.3"/>';
+const meter=$('meter');meter.innerHTML='<span></span>'.repeat(16);
+const segs=[...meter.children];
 
 const say=(t,bad)=>{st.textContent=t;st.classList.toggle('bad',!!bad)};
-const fmt=s=>{s=Math.max(0,Math.floor(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+const fmt=s=>{s=Math.max(0,Math.floor(s||0));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
 const stamp=()=>{const d=new Date(),p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'_'+p(d.getHours())+p(d.getMinutes())};
 
 file.addEventListener('change',()=>{
@@ -153,9 +234,9 @@ file.addEventListener('change',()=>{
   if(url)URL.revokeObjectURL(url);
   url=URL.createObjectURL(f);
   v.src=url;cv.src=url;v.load();
-  $('empty').hidden=true;
+  $('empty').hidden=true;$('change').hidden=false;sc.classList.remove('off');
   ['back','pp','fwd','go','cleanBtn'].forEach(id=>$(id).disabled=false);
-  say('Video loaded. Press Start recording, then play and pause as you talk.');
+  say('Press Start recording, then play and pause as you talk.');
   file.value='';
 });
 v.addEventListener('loadedmetadata',()=>{
@@ -167,18 +248,39 @@ function toggle(){
   if(ctx&&ctx.state!=='running')ctx.resume();
   if(v.paused){if(v.ended)v.currentTime=0;v.play().catch(()=>{})}else v.pause();
 }
-function syncPP(){
-  $('ppt').textContent=v.paused?'Play':'Pause';
-  $('ppi').innerHTML=v.paused?'<path d="M7 4l13 8-13 8z"/>':'<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>';
-}
+function syncPP(){$('ppi').innerHTML=v.paused?PLAY:PAUSE;$('pp').setAttribute('aria-label',v.paused?'Play':'Pause')}
 v.addEventListener('play',syncPP);v.addEventListener('pause',syncPP);v.addEventListener('ended',syncPP);
 const skip=d=>{if(!v.src)return;v.currentTime=Math.max(0,Math.min(v.duration||0,v.currentTime+d))};
 $('pp').addEventListener('click',toggle);
 $('back').addEventListener('click',()=>skip(-5));
 $('fwd').addEventListener('click',()=>skip(5));
 $('mon').addEventListener('click',e=>{if(v.src&&!e.target.closest('label'))toggle()});
-document.addEventListener('keydown',e=>{if(e.code==='Space'&&e.target===document.body&&$('clean').hidden){e.preventDefault();toggle()}});
+document.addEventListener('keydown',e=>{
+  if(!$('clean').hidden||e.target.tagName==='INPUT')return;
+  if(e.code==='Space'&&e.target===document.body){e.preventDefault();toggle()}
+  if(e.target===sc&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){e.preventDefault();skip(e.key==='ArrowLeft'?-5:5)}
+});
 mix.addEventListener('change',()=>{if(recGain)recGain.gain.value=mix.checked?1:0});
+
+const seek=e=>{const r=sc.getBoundingClientRect();const p=Math.min(1,Math.max(0,(e.clientX-r.left)/r.width));if(v.duration)v.currentTime=p*v.duration};
+sc.addEventListener('pointerdown',e=>{if(!v.src)return;drag=true;try{sc.setPointerCapture(e.pointerId)}catch(x){}seek(e)});
+sc.addEventListener('pointermove',e=>{if(drag)seek(e)});
+sc.addEventListener('pointerup',()=>{drag=false});
+sc.addEventListener('pointercancel',()=>{drag=false});
+
+const ui=()=>{
+  const d=v.duration||0,c=v.currentTime||0;
+  $('cur').textContent=fmt(c);$('dur').textContent=fmt(d);
+  $('bar').style.width=(d?Math.min(100,c/d*100):0)+'%';
+  if(analyser){
+    analyser.getByteTimeDomainData(buf);
+    let s=0;for(let i=0;i<buf.length;i++){const y=(buf[i]-128)/128;s+=y*y}
+    const n=Math.round(Math.min(1,Math.sqrt(s/buf.length)*5)*segs.length);
+    segs.forEach((el,i)=>el.classList.toggle('on',i<n));
+  }
+  requestAnimationFrame(ui);
+};
+ui();
 
 async function start(){
   if(!v.src)return;
@@ -187,7 +289,7 @@ async function start(){
   try{p=navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}})}catch(e){p=Promise.reject(e)}
   try{ctx=ctx||new(window.AudioContext||window.webkitAudioContext)();ctx.resume()}catch(e){}
   try{mic=await p}catch(e){
-    say('No microphone access here. Inside the Claude app the microphone is blocked: open your hosted copy of this page in Safari, or use the Clean player with screen recording.',1);return;
+    say('No microphone access. Allow the microphone for this site in Safari, or use the Clean player with screen recording.',1);return;
   }
   try{
     if(!dest)dest=ctx.createMediaStreamDestination();
@@ -199,7 +301,8 @@ async function start(){
     }
     recGain.gain.value=mix.checked?1:0;
     micNode=ctx.createMediaStreamSource(mic);micNode.connect(dest);
-  }catch(e){say('Couldn’t set up the sound: '+e.message,1);mic.getTracks().forEach(t=>t.stop());return}
+    analyser=ctx.createAnalyser();analyser.fftSize=512;buf=new Uint8Array(analyser.fftSize);micNode.connect(analyser);
+  }catch(e){say('Couldn’t set up the sound: '+e.message,1);mic.getTracks().forEach(t=>t.stop());mic=null;return}
 
   let w=v.videoWidth||1280,h=v.videoHeight||720;
   const k=Math.min(1,1280/Math.max(w,h));
@@ -218,11 +321,12 @@ async function start(){
   rec.onstop=finish;
   rec.start(1000);
   t0=Date.now();
-  const clock=()=>{$('clock').textContent='REC '+fmt((Date.now()-t0)/1000)};
+  const clock=()=>{const t=fmt((Date.now()-t0)/1000);$('clock').textContent=t;$('clock2').textContent=t};
   clock();tick=setInterval(clock,250);
   document.body.classList.add('rec');
+  $('reclbl').textContent='Recording';$('mlbl').textContent='Microphone';
   $('go').hidden=true;$('stop').hidden=false;$('cleanBtn').disabled=true;
-  say('Recording. Play, pause and skip as you like. Only the video and the sound go into the file.');
+  say('Play, pause and skip as you like. Only the video and the sound go into the file.');
   try{lockObj=await navigator.wakeLock.request('screen')}catch(e){}
 }
 
@@ -231,19 +335,24 @@ function stop(){if(!rec||rec.state==='inactive')return;v.pause();rec.stop()}
 function finish(){
   cancelAnimationFrame(raf);clearInterval(tick);
   if(vs)vs.getTracks().forEach(t=>t.stop());
+  if(analyser){analyser.disconnect();analyser=null}
   if(micNode){micNode.disconnect();micNode=null}
   if(mic){mic.getTracks().forEach(t=>t.stop());mic=null}
+  segs.forEach(el=>el.classList.remove('on'));
   try{lockObj&&lockObj.release()}catch(e){}lockObj=null;
+  const len=fmt((Date.now()-t0)/1000);
   document.body.classList.remove('rec');
+  $('reclbl').textContent='Last take';$('mlbl').textContent='Microphone off';
   $('go').hidden=false;$('stop').hidden=true;$('cleanBtn').disabled=false;
   const type=((rec&&rec.mimeType)||mime||'video/mp4').split(';')[0];
   outBlob=new Blob(chunks,{type});
   if(outUrl)URL.revokeObjectURL(outUrl);
   outUrl=URL.createObjectURL(outBlob);
   $('out').src=outUrl;
+  $('donemeta').textContent=len+' long. Check it, then save it to Photos.';
   $('done').hidden=false;
   $('done').scrollIntoView({behavior:'smooth',block:'start'});
-  say('Done: '+fmt((Date.now()-t0)/1000)+' recorded. Check it below, then save it.');
+  say('Recording finished.');
   rec=null;
 }
 
@@ -255,13 +364,13 @@ async function save(){
     if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f]});return}
   }catch(e){if(e.name==='AbortError')return}
   const a=document.createElement('a');a.href=outUrl;a.download=f.name;document.body.appendChild(a);a.click();a.remove();
-  say('If no save option appeared, press and hold the video above, or open its menu and choose Save or Download.');
+  say('If no save option appeared, press and hold the video, or open its menu and choose Save.');
 }
 
 $('go').addEventListener('click',start);
 $('stop').addEventListener('click',stop);
 $('save').addEventListener('click',save);
-$('again').addEventListener('click',()=>{v.currentTime=0;$('mon').scrollIntoView({behavior:'smooth'});say('Ready for another take. Press Start recording.')});
+$('again').addEventListener('click',()=>{v.currentTime=0;$('reclbl').textContent='Ready';$('clock').textContent='0:00';window.scrollTo({top:0,behavior:'smooth'});say('Ready for another take.')});
 
 /* Clean player: full screen, no controls, for iPhone screen recording */
 const cl=$('clean');let hold=0,held=false;
