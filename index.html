@@ -149,8 +149,15 @@ body.rec .recinfo .time{color:var(--red)}
 .row-btn:disabled{opacity:.3;cursor:default}
 .row-btn:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:8px}
 .chev{width:16px;height:16px;color:var(--faint);flex:none}
+.sel{appearance:none;-webkit-appearance:none;font:500 15px/1.2 Inter,system-ui,sans-serif;color:var(--ink);background:var(--panel2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%239a9aa3' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 10px center;border:1px solid var(--line);border-radius:10px;min-height:40px;padding:0 30px 0 12px;max-width:46%;flex:none;text-overflow:ellipsis}
+.sel:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+body.rec .sel{opacity:.4;pointer-events:none}
 </style>
 <section class="card list">
+  <div class="item">
+    <div class="txt"><b>Microphone</b><span>Automatic uses the iPhone’s microphone when AirPods are connected</span></div>
+    <select id="micsel" class="sel" aria-label="Microphone"><option value="auto">Automatic</option></select>
+  </div>
   <label class="item" for="hp">
     <div class="txt"><b>I’m using headphones</b><span>Cleanest voice. Turn off if the video plays from the speaker.</span></div>
     <input type="checkbox" class="sw" id="hp" checked>
@@ -203,7 +210,7 @@ details b{color:var(--ink);font-weight:600}
 <details>
   <summary>Tips</summary>
   <ul>
-    <li><b>Wired headphones or the iPhone speaker give the steadiest sound.</b> AirPods and other Bluetooth headsets switch to low call-quality sound when their microphone is used.</li><li>Before you record, the video’s sound is prepared in the background. That takes a few seconds for a long video.</li>
+    <li><b>With AirPods,</b> leave Microphone on Automatic so the iPhone’s own microphone is used. If the AirPods microphone is used, the iPhone switches them to call mode, which makes the video stutter and the sound low quality. iOS may then play the video’s sound from the iPhone speaker; if so, turn off “I’m using headphones”.</li><li>Before you record, the video’s sound is prepared in the background. That takes a few seconds for a long video.</li>
     <li><b>Only the picture and sound are recorded.</b> The buttons, this page and the iPhone’s own controls never appear in the file. While paused, the file holds the still frame while your voice continues.</li>
     <li>Tap the video to play or pause. Drag the bar or skip 5 seconds to jump; the jump is recorded. While recording, the video waits a moment after you press play so it can restart smoothly from the exact frame where you paused.</li>
     <li>Keep the screen on and stay on this page while recording. Locking the phone or switching apps stops the recording.</li>
@@ -227,7 +234,7 @@ details b{color:var(--ink);font-weight:600}
 <script>
 {
 const $=id=>document.getElementById(id);
-const v=$('v'),cv=$('cv'),cnv=$('cnv'),file=$('file'),st=$('status'),mix=$('mix'),hear=$('hear'),hp=$('hp'),sc=$('scrub');
+const v=$('v'),cv=$('cv'),cnv=$('cnv'),file=$('file'),st=$('status'),mix=$('mix'),hear=$('hear'),hp=$('hp'),sc=$('scrub'),micsel=$('micsel');
 const AC=window.AudioContext||window.webkitAudioContext;
 const FPS=30,FRAME_MS=1000/FPS,IDLE_MS=200;
 /* Resuming after a pause: the video is quietly started this much earlier, behind the
@@ -244,6 +251,10 @@ let mic=null,micNode=null,analyser=null,abytes=null;
 let asrc=null,aOff=0,aT0=0;
 let rec=null,recording=false,finishing=false,stopWatch=0,chunks=[],mime='',vs=null,g=null,cw=0,ch=0,lastDraw=0,lastDrift=0;
 let snap=null,sg=null,phase='live',liveAt=0,showT=null;
+/* time of the frame the video element has actually put on screen (where supported) */
+let presT=-1;const hasRVFC='requestVideoFrameCallback' in HTMLVideoElement.prototype;
+if(hasRVFC){const cb=(n,m)=>{presT=m.mediaTime;v.requestVideoFrameCallback(cb)};v.requestVideoFrameCallback(cb)}
+let stallCT=-1,stallAt=0,stallN=0,stallWarned=false;
 let t0=0,outBlob=null,outUrl=null,lockObj=null,drag=false,lastUI={},lastLit=-1;
 const log=window.__log=[];
 const L=(e)=>log.push([e,recording?Math.round(performance.now()-t0):-1]);
@@ -402,7 +413,7 @@ v.addEventListener('pause',()=>{
 });
 v.addEventListener('ended',()=>{syncPP();audioStop()});
 v.addEventListener('waiting',()=>{L('waiting');audioStop()});
-v.addEventListener('seeking',()=>{L('seeking');if(phase==='live')audioStop()});
+v.addEventListener('seeking',()=>{L('seeking');presT=-1;if(phase==='live')audioStop()});
 v.addEventListener('seeked',()=>{
   L('seeked');
   if(!recording)return;
@@ -450,7 +461,8 @@ function drawNow(at){
 /* one loop for drawing, going live, drift correction and the on-screen numbers */
 function loop(now){
   if(recording&&g){
-    if(phase==='hold'&&!v.paused&&!v.seeking&&v.readyState>=2&&v.currentTime>=liveAt-0.01)goLive(now);
+    if(phase==='hold'&&!v.paused&&!v.seeking&&v.readyState>=2&&v.currentTime>=liveAt-0.01&&
+       (!hasRVFC||presT>=liveAt-0.02||v.currentTime>=liveAt+0.25))goLive(now);
     const due=(phase==='live'&&!v.paused&&!v.seeking)?FRAME_MS-6:IDLE_MS;
     if(now-lastDraw>=due)drawNow(now);
     if(asrc&&phase==='live'&&!v.paused&&!v.seeking&&now-lastDrift>500){
@@ -459,6 +471,15 @@ function loop(now){
       if(Math.abs(pos-v.currentTime)>0.2){L('resync');audioStart()}
     }
     if(ctx&&ctx.state!=='running')resumeCtx();
+    /* if the video is supposed to play but stops moving, nudge it once, then explain */
+    if(!v.paused&&!v.seeking&&!finishing){
+      if(v.currentTime!==stallCT){stallCT=v.currentTime;stallAt=now}
+      else if(now-stallAt>1500){
+        stallAt=now;stallN++;L('stall');
+        if(stallN===1){try{v.currentTime=v.currentTime}catch(e){}}
+        else if(!stallWarned){stallWarned=true;say('The video has stopped moving. If AirPods or another Bluetooth headset is connected, set Microphone to the iPhone microphone.',1)}
+      }
+    }else{stallCT=v.currentTime;stallAt=now}
   }
   const d=v.duration||0,c=drag&&scrubT!=null?scrubT:logicalTime();
   setText('cur',fmt(c));setText('dur',fmt(d));
@@ -475,6 +496,56 @@ function loop(now){
 }
 requestAnimationFrame(loop);
 
+/* ---------- microphone choice ----------
+   AirPods and other Bluetooth headsets switch to call mode when their microphone is used,
+   which makes iPhone video playback stall or stutter. "Automatic" therefore uses the
+   iPhone's own microphone whenever a Bluetooth headset is connected. */
+const isBT=l=>/airpods|bluetooth|beats|buds|headset|hands.?free|bose|jabra|sony|wh-|wf-/i.test(l||'');
+const isBuiltIn=l=>/iphone|ipad|built.?in|internal/i.test(l||'');
+let mics=[];
+try{const sv=localStorage.getItem('booth-mic');if(sv)micsel.dataset.want=sv}catch(e){}
+async function listMics(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.enumerateDevices)return;
+  let d=[];try{d=(await navigator.mediaDevices.enumerateDevices()).filter(x=>x.kind==='audioinput'&&x.deviceId)}catch(e){return}
+  const sig=d.map(x=>x.deviceId+x.label).join('|');
+  if(sig===micsel.dataset.sig)return;
+  micsel.dataset.sig=sig;mics=d;
+  const want=micsel.value!=='auto'?micsel.value:(micsel.dataset.want||'auto');
+  const seen=new Set();
+  micsel.innerHTML='<option value="auto">Automatic</option>';
+  d.forEach((x,i)=>{
+    if(x.deviceId==='default'||seen.has(x.deviceId))return;seen.add(x.deviceId);
+    const o=document.createElement('option');o.value=x.deviceId;o.textContent=x.label||('Microphone '+(i+1));micsel.appendChild(o);
+  });
+  micsel.value=[...micsel.options].some(o=>o.value===want)?want:'auto';
+}
+micsel.addEventListener('change',()=>{try{localStorage.setItem('booth-mic',micsel.value)}catch(e){}micsel.dataset.want=micsel.value});
+let dcT=0;
+if(navigator.mediaDevices&&navigator.mediaDevices.addEventListener)navigator.mediaDevices.addEventListener('devicechange',()=>{clearTimeout(dcT);dcT=setTimeout(listMics,800)});
+listMics();
+const shortName=l=>!l?'Microphone':isBuiltIn(l)?'iPhone microphone':l.replace(/\s*\(.*?\)\s*/g,' ').trim().slice(0,28);
+
+async function openMic(cons){
+  const gum=a=>navigator.mediaDevices.getUserMedia({audio:a});
+  const want=micsel.value;
+  let target=null;
+  if(want!=='auto')target=want;
+  else{const bt=mics.find(x=>isBT(x.label)),bi=mics.find(x=>isBuiltIn(x.label));if(bt&&bi)target=bi.deviceId}
+  let m;
+  try{m=await gum(target?Object.assign({},cons,{deviceId:{exact:target}}):cons)}
+  catch(e){if(!target)throw e;m=await gum(cons)}
+  await listMics();
+  if(want==='auto'){
+    const tr=m.getAudioTracks()[0];
+    const bi=mics.find(x=>isBuiltIn(x.label));
+    if(tr&&isBT(tr.label)&&bi){
+      m.getTracks().forEach(t=>t.stop());
+      try{m=await gum(Object.assign({},cons,{deviceId:{exact:bi.deviceId}}))}catch(e){m=await gum(cons)}
+    }
+  }
+  return m;
+}
+
 /* ---------- recording ---------- */
 async function start(){
   if(!v.src||recording||$('go').dataset.busy)return;
@@ -482,10 +553,11 @@ async function start(){
   $('go').dataset.busy='1';
   const clean=hp.checked;
   let p;
-  try{p=navigator.mediaDevices.getUserMedia({audio:{echoCancellation:!clean,noiseSuppression:!clean,autoGainControl:!clean,channelCount:1}})}catch(e){p=Promise.reject(e)}
+  try{p=openMic({echoCancellation:!clean,noiseSuppression:!clean,autoGainControl:!clean,channelCount:1})}catch(e){p=Promise.reject(e)}
   try{
     say('Getting ready…');
     try{mic=await p}catch(e){say('No microphone access. Allow the microphone for this site in Safari settings, or use the Clean player with screen recording.',1);return}
+    const micLabel=shortName((mic.getAudioTracks()[0]||{}).label);
     if(!decodeP&&curFile)decodeP=prepareAudio(curFile,decodeTok);
     if(decodeP&&document.body.dataset.audio==='pending'){say('Preparing the video’s sound…');await decodeP}
 
@@ -528,7 +600,7 @@ async function start(){
     if(!v.paused&&phase==='live')audioStart();
 
     document.body.classList.add('rec');
-    $('reclbl').textContent='Recording';$('mlbl').textContent='Microphone';
+    $('reclbl').textContent='Recording';$('mlbl').textContent=micLabel;stallN=0;stallWarned=false;stallAt=performance.now();
     $('go').hidden=true;$('stop').hidden=false;$('cleanBtn').disabled=true;
     say('Play, pause and skip as you like. Only the video and the sound go into the file.');
     try{lockObj=await navigator.wakeLock.request('screen')}catch(e){}
